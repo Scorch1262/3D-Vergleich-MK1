@@ -11,6 +11,7 @@ from vtkmodules.util import numpy_support as nps
 
 from .geometry import Geometry, polydata_from_numpy
 from .registration import register, decompose
+from .body import BodyResult, compare_bodies, finish_gap
 
 QUALITY = {
     "Schnell": 50_000,
@@ -105,10 +106,18 @@ class CompareResult:
     sign_estimated: bool = False
     stats_b: Stats = field(default_factory=Stats)
     stats_a: Stats = field(default_factory=Stats)
+    body: BodyResult | None = None
+
+    def main_match(self, tol: float):
+        """Hauptkennwert: Koerperuebereinstimmung (Volumen), sonst Oberflaeche.
+        Rueckgabe: (prozent, "Körper" | "Oberfläche")."""
+        if self.body is not None and self.body.available:
+            return self.body.match(tol), "Körper"
+        return self.match(tol)[0], "Oberfläche"
 
     def match(self, tol: float):
-        """Prozentuale Uebereinstimmung bei Toleranz +-tol.
-        Rueckgabe: (gesamt, B->A, A->B) in Prozent."""
+        """Oberflaechen-Uebereinstimmung bei Toleranz +-tol (flaechengewichtet, Abstand
+        Flaeche zu Flaeche). Rueckgabe: (gesamt, B->A, A->B) in Prozent."""
         b = float(np.mean(np.abs(self.dev_samples_b) <= tol)) * 100 if len(self.dev_samples_b) else 0.0
         a = float(np.mean(np.abs(self.dev_samples_a) <= tol)) * 100 if len(self.dev_samples_a) else 0.0
         return 0.5 * (a + b), b, a
@@ -143,15 +152,21 @@ def run_compare(a: Geometry, b: Geometry, align_mode="auto", with_scale=False,
     m_rel, info = register(sa, sb0, align_mode, with_scale, progress=prog, rng=rng, ref_normals=na)
     b.set_transform(m_rel @ b.transform)
 
-    # Stichprobe und Anzeige-Punkte in einem Aufruf: der Suchbaum des Ziels wird nur einmal gebaut
-    prog(70, "Abweichungen B → A")
+    # Koerpervergleich (richtet dabei auch die Normalen von Punktwolken am Aussenraum aus)
+    body, centers = compare_bodies(a, b, quality, progress=lambda v, t: prog(70 + 3 * v, t))
+    nc = len(centers)
+
+    # Stichprobe, Anzeige-Punkte und Differenzvoxel in einem Aufruf: der Suchbaum des
+    # Ziels wird nur einmal gebaut
+    prog(80, "Abweichungen B → A")
     sb = b.sample(n, rng)
-    d = signed_distance(a, np.vstack([sb, b.disp_points]))
-    dsb, dvb = d[:len(sb)], d[len(sb):]
-    prog(82, "Abweichungen A → B")
+    d = signed_distance(a, np.vstack([sb, b.disp_points, centers]))
+    dsb, dvb, ca = d[:len(sb)], d[len(sb):len(d) - nc], d[len(d) - nc:]
+    prog(86, "Abweichungen A → B")
     sa = a.sample(n, rng)
-    d = -signed_distance(b, np.vstack([sa, a.disp_points]))
-    dsa, dva = d[:len(sa)], d[len(sa):]
+    d = signed_distance(b, np.vstack([sa, a.disp_points, centers]))
+    dsa, dva, cb = -d[:len(sa)], -d[len(sa):len(d) - nc], d[len(d) - nc:]
+    finish_gap(body, ca, cb)
 
     prog(92, "Abweichungsvektoren")
     nv = min(6000, len(b.disp_points))
@@ -166,6 +181,7 @@ def run_compare(a: Geometry, b: Geometry, align_mode="auto", with_scale=False,
         vec_from=vfrom, vec_to=vto, vec_dev=dvb[vi],
         sign_estimated=(not a.is_mesh) or (not b.is_mesh),
         stats_b=Stats.of(dsb), stats_a=Stats.of(dsa),
+        body=body,
     )
     prog(100, "Fertig")
     return res

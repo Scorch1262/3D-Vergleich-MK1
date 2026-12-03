@@ -11,6 +11,8 @@ hiddenimports = [
     "vtkmodules.vtkFiltersGeneral",
     "vtkmodules.vtkFiltersModeling",
     "vtkmodules.vtkFiltersSources",
+    "vtkmodules.vtkImagingCore",
+    "vtkmodules.vtkImagingHybrid",
     "vtkmodules.vtkIOGeometry",
     "vtkmodules.vtkIOImage",
     "vtkmodules.vtkIOLegacy",
@@ -24,12 +26,14 @@ hiddenimports = [
     "vtkmodules.vtkRenderingOpenGL2",
     "vtkmodules.vtkRenderingUI",
     "vtkmodules.util.numpy_support",
+    "vtkmodules.util.vtkConstants",
     "vtkmodules.qt",
     "vtkmodules.qt.QVTKRenderWindowInteractor",
     "PySide6.QtOpenGL",
     "PySide6.QtOpenGLWidgets",
     "scipy.spatial",
     "scipy.spatial._ckdtree",
+    "scipy.ndimage",
 ]
 
 excludes = [

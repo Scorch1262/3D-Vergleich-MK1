@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 from scipy.spatial import cKDTree
 
-from vtkmodules.vtkCommonCore import vtkPoints
+from vtkmodules.vtkCommonCore import vtkIdTypeArray, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
 from vtkmodules.vtkFiltersCore import vtkPolyDataNormals
 from vtkmodules.vtkFiltersModeling import vtkAdaptiveSubdivisionFilter
@@ -34,12 +34,23 @@ def polydata_from_numpy(points: np.ndarray, faces: np.ndarray | None) -> vtkPoly
     return pd
 
 
+def _ids_to_numpy(arr) -> np.ndarray:
+    """VTK-Id-Array -> numpy. Manche Filter liefern implizite Arrays (z. B. vtkAffineArray),
+    die keinen direkten Speicherzugriff erlauben – diese werden vorher kopiert."""
+    try:
+        return nps.vtk_to_numpy(arr).astype(np.int64)
+    except Exception:  # noqa: BLE001
+        tmp = vtkIdTypeArray()
+        tmp.DeepCopy(arr)
+        return nps.vtk_to_numpy(tmp).astype(np.int64)
+
+
 def faces_from_polydata(pd: vtkPolyData) -> np.ndarray | None:
     polys = pd.GetPolys()
     if polys is None or polys.GetNumberOfCells() == 0:
         return None
-    offsets = nps.vtk_to_numpy(polys.GetOffsetsArray()).astype(np.int64)
-    conn = nps.vtk_to_numpy(polys.GetConnectivityArray()).astype(np.int64)
+    offsets = _ids_to_numpy(polys.GetOffsetsArray())
+    conn = _ids_to_numpy(polys.GetConnectivityArray())
     sizes = np.diff(offsets)
     if np.all(sizes == 3):
         return conn.reshape(-1, 3)
@@ -62,6 +73,13 @@ class Geometry:
         self.orig_points = np.ascontiguousarray(points, dtype=np.float64)
         self.faces = None if faces is None or len(faces) == 0 else np.ascontiguousarray(faces, dtype=np.int64)
         self.kind = "mesh" if self.faces is not None else "cloud"
+        if self.faces is not None:
+            # Nach innen zeigende Dreiecke (negatives Volumen) umdrehen, damit "aussen" stimmt
+            p = self.orig_points - self.orig_points.mean(axis=0)
+            f = self.faces
+            vol = np.einsum("ij,ij->i", p[f[:, 0]], np.cross(p[f[:, 1]], p[f[:, 2]])).sum() / 6.0
+            if vol < 0:
+                self.faces = np.ascontiguousarray(f[:, [0, 2, 1]])
         self.transform = np.eye(4)
         # Anzeige-Geometrie (bei groben CAD-Netzen verfeinert, damit die Farbkarte sauber ist)
         self.disp_orig_points = self.orig_points
@@ -206,6 +224,11 @@ class Geometry:
             d, _ = cKDTree(pts).query(sub, k=2, workers=-1)
             self._spacing = float(np.median(d[:, 1])) * float(np.cbrt(np.linalg.det(self.transform[:3, :3])) or 1)
         return self._spacing
+
+    def set_cloud_normal_signs(self, signs: np.ndarray):
+        """Orientierung der geschaetzten Wolken-Normalen korrigieren (vom Koerperaufbau)."""
+        if self._normals_cloud is not None and len(signs) == len(self._normals_cloud):
+            self._normals_cloud = self._normals_cloud * signs[:, None]
 
     # ---------------------------------------------------- Normalen (Wolken)
     def cloud_normals(self) -> np.ndarray:

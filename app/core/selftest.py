@@ -4,8 +4,9 @@ import tempfile
 
 import numpy as np
 
-from vtkmodules.vtkFiltersSources import vtkCubeSource, vtkCylinderSource, vtkSphereSource
-from vtkmodules.vtkFiltersCore import vtkAppendPolyData, vtkTriangleFilter, vtkCleanPolyData
+from vtkmodules.vtkCommonDataModel import vtkBox, vtkCylinder, vtkImplicitBoolean, vtkPlane, vtkSphere
+from vtkmodules.vtkFiltersCore import vtkFlyingEdges3D
+from vtkmodules.vtkImagingHybrid import vtkSampleFunction
 from vtkmodules.util import numpy_support as nps
 
 from .geometry import Geometry, faces_from_polydata
@@ -14,22 +15,37 @@ from .deviation import run_compare
 from .registration import to_matrix
 
 
-def make_part():
-    """Asymmetrisches Testteil: Quader + Zylinder + Kugel."""
-    cube = vtkCubeSource()
-    cube.SetXLength(60); cube.SetYLength(30); cube.SetZLength(12)
-    cyl = vtkCylinderSource()
-    cyl.SetRadius(6); cyl.SetHeight(25); cyl.SetCenter(18, 20, 0); cyl.SetResolution(48)
-    sph = vtkSphereSource()
-    sph.SetRadius(7); sph.SetCenter(-22, -5, 8); sph.SetThetaResolution(40); sph.SetPhiResolution(30)
-    app = vtkAppendPolyData()
-    for s in (cube, cyl, sph):
-        s.Update()
-        t = vtkTriangleFilter(); t.SetInputData(s.GetOutput()); t.Update()
-        app.AddInputData(t.GetOutput())
-    app.Update()
-    cl = vtkCleanPolyData(); cl.SetInputData(app.GetOutput()); cl.Update()
-    pd = cl.GetOutput()
+def make_part(res: int = 150):
+    """Asymmetrisches, geschlossenes Testteil (Vereinigung aus Quader, Zylinder, Kugel)."""
+    box = vtkBox()
+    box.SetBounds(-30, 30, -15, 15, -6, 6)
+    cyl = vtkCylinder()
+    cyl.SetRadius(6)
+    cyl.SetCenter(18, 0, 0)
+    cyl.SetAxis(0, 1, 0)
+    p1 = vtkPlane(); p1.SetOrigin(0, 32.5, 0); p1.SetNormal(0, 1, 0)
+    p2 = vtkPlane(); p2.SetOrigin(0, 7.5, 0); p2.SetNormal(0, -1, 0)
+    fcyl = vtkImplicitBoolean()
+    fcyl.SetOperationTypeToIntersection()
+    for f in (cyl, p1, p2):
+        fcyl.AddFunction(f)
+    sph = vtkSphere()
+    sph.SetRadius(7)
+    sph.SetCenter(-22, -5, 8)
+    uni = vtkImplicitBoolean()
+    uni.SetOperationTypeToUnion()
+    for f in (box, fcyl, sph):
+        uni.AddFunction(f)
+    sf = vtkSampleFunction()
+    sf.SetImplicitFunction(uni)
+    sf.SetModelBounds(-33, 33, -18, 35, -9, 18)
+    sf.SetSampleDimensions(res, int(res * 53 / 66), int(res * 27 / 66))
+    sf.ComputeNormalsOff()
+    cf = vtkFlyingEdges3D()
+    cf.SetInputConnection(sf.GetOutputPort())
+    cf.SetValue(0, 0.0)
+    cf.Update()
+    pd = cf.GetOutput()
     pts = nps.vtk_to_numpy(pd.GetPoints().GetData()).astype(np.float64)
     return pts, faces_from_polydata(pd)
 
@@ -65,6 +81,11 @@ def run(verbose=True):
     if verbose:
         print("Netz/Netz  match@0.05:", round(tot, 2), " max|dev|:", round(rec, 5), res.reg_info)
     ok &= tot > 99.0 and rec < 0.05
+    body_ok = res.body is not None and res.body.available and res.body.match(0.05) > 99.5
+    if verbose:
+        print("Körper     match@0.05:", round(res.body.match(0.05), 2) if res.body.available else "-",
+              " IoU:", round(res.body.iou, 2) if res.body.available else "-")
+    ok &= body_ok
 
     # Punktwolke mit Rauschen + lokaler Beule
     rng = np.random.default_rng(1)
@@ -94,7 +115,7 @@ def run(verbose=True):
     _, ba3, _ = res3.match(0.1)
     if verbose:
         print("Teil-Scan  B in Tol.@0.1:", round(ba3, 2))
-    ok &= ba3 > 90.0
+    ok &= ba3 > 90.0 and not res3.body.available
     print("SELBSTTEST", "OK" if ok else "FEHLER", flush=True)
     return ok
 

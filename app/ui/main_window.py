@@ -491,7 +491,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
-        sec = Section("Übereinstimmung", True)
+        sec = Section("Körperübereinstimmung", True)
         self.lbl_match = QLabel("--.- %")
         self.lbl_match.setObjectName("KpiValue")
         self.lbl_match.setAlignment(Qt.AlignCenter)
@@ -502,15 +502,42 @@ class MainWindow(QMainWindow):
         sec.add(self.lbl_match_sub)
         g = QGridLayout()
         g.setVerticalSpacing(1)
-        g.addWidget(caption("B in Toleranz zu A"), 0, 0)
-        g.addWidget(caption("A abgedeckt durch B"), 0, 1)
+        g.addWidget(caption("Volumen-Überdeckung"), 0, 0)
+        g.addWidget(caption("Oberfläche in Tol."), 0, 1)
+        self.lbl_iou = QLabel("–")
+        self.lbl_iou.setObjectName("KpiSmall")
+        self.lbl_iou.setToolTip("Volumen-Überdeckung (IoU): gemeinsames Volumen / Gesamtvolumen von A und B")
+        self.lbl_surf = QLabel("–")
+        self.lbl_surf.setObjectName("KpiSmall")
+        self.lbl_surf.setToolTip("Anteil der Oberflächen, die innerhalb der Toleranz zur jeweils "
+                                 "anderen Oberfläche liegen (Mittel aus B→A und A→B)")
+        g.addWidget(self.lbl_iou, 1, 0)
+        g.addWidget(self.lbl_surf, 1, 1)
+        g.addWidget(caption("B in Toleranz zu A"), 2, 0)
+        g.addWidget(caption("A abgedeckt durch B"), 2, 1)
         self.lbl_ba = QLabel("–")
         self.lbl_ba.setObjectName("KpiSmall")
         self.lbl_ab = QLabel("–")
         self.lbl_ab.setObjectName("KpiSmall")
-        g.addWidget(self.lbl_ba, 1, 0)
-        g.addWidget(self.lbl_ab, 1, 1)
+        g.addWidget(self.lbl_ba, 3, 0)
+        g.addWidget(self.lbl_ab, 3, 1)
         sec.add(g)
+        self.lbl_basis = QLabel("")
+        self.lbl_basis.setObjectName("Hint")
+        self.lbl_basis.setWordWrap(True)
+        sec.add(self.lbl_basis)
+        lay.addWidget(sec)
+
+        sec = Section("Körper", True)
+        self.tree_body = QTreeWidget()
+        self.tree_body.setHeaderLabels(["KENNWERT", "WERT"])
+        self.tree_body.setRootIsDecorated(False)
+        self.tree_body.setAlternatingRowColors(True)
+        self.tree_body.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.tree_body.header().setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tree_body.header().setStretchLastSection(False)
+        self.tree_body.setMinimumHeight(178)
+        sec.add(self.tree_body)
         lay.addWidget(sec)
 
         sec = Section("Verteilung", True)
@@ -704,8 +731,8 @@ class MainWindow(QMainWindow):
         if self._first_view:
             self.viewer.view("iso")
             self._first_view = False
-        tot, _, _ = res.match(self.spin_tol.value())
-        self.status.setText(f"Vergleich fertig – Übereinstimmung {tot:.2f} % bei ±{self.spin_tol.value():g} "
+        tot, basis = res.main_match(self.spin_tol.value())
+        self.status.setText(f"Vergleich fertig – Übereinstimmung ({basis}) {tot:.2f} % bei ±{self.spin_tol.value():g} "
                             f"{self.cmb_unit.currentText()}.")
 
     def _cmp_failed(self, msg):
@@ -841,19 +868,52 @@ class MainWindow(QMainWindow):
         if res is None:
             self.lbl_match.setText("--.- %")
             self.lbl_match_sub.setText("Noch kein Vergleich")
-            self.lbl_ba.setText("–")
-            self.lbl_ab.setText("–")
+            for lb in (self.lbl_ba, self.lbl_ab, self.lbl_iou, self.lbl_surf):
+                lb.setText("–")
+            self.lbl_basis.setText("")
+            self.tree_body.clear()
             self.hist.set_data(None, tol, -1, 1)
             self.lbl_sign.setText("")
             self.colorbar.setVisible(False)
             return
-        tot, ba, ab = res.match(tol)
-        self.lbl_match.setText(f"{tot:.1f} %")
-        col = theme.TEAL if tot >= 95 else (theme.AMBER if tot >= 80 else theme.RED)
+        stot, ba, ab = res.match(tol)
+        main, basis = res.main_match(tol)
+        body = res.body
+        self.lbl_match.setText(f"{main:.2f} %" if main >= 99.5 else f"{main:.1f} %")
+        col = theme.TEAL if main >= 95 else (theme.AMBER if main >= 80 else theme.RED)
         self.lbl_match.setStyleSheet(f"color: {col};")
-        self.lbl_match_sub.setText(f"bei Toleranz ±{tol:g} {unit}")
+        self.lbl_match_sub.setText(f"bei Toleranz ±{tol:g} {unit} · Bezug: {basis}")
         self.lbl_ba.setText(f"{ba:.2f} %")
         self.lbl_ab.setText(f"{ab:.2f} %")
+        self.lbl_surf.setText(f"{stot:.2f} %")
+        self.tree_body.clear()
+        u3 = f" {unit}³" if unit else ""
+        if body is not None and body.available:
+            self.lbl_iou.setText(f"{body.iou:.2f} %")
+            self.lbl_basis.setText(
+                "Beide Dateien werden als Volumenkörper verglichen. Gezählt wird der Anteil des "
+                "Gesamtvolumens (A ∪ B), der um nicht mehr als die Toleranz abweicht – unabhängig "
+                "davon, wo die einzelnen Scanpunkte liegen.")
+            exc, miss = body.excess(tol)
+            dv = (body.vol_b - body.vol_a) / body.vol_a * 100 if body.vol_a > 0 else 0.0
+            brow = [
+                ("Volumen A", f"{body.vol_a:,.2f}{u3}"),
+                ("Volumen B", f"{body.vol_b:,.2f}{u3}"),
+                ("Volumendifferenz B−A", f"{dv:+.2f} %"),
+                ("Gemeinsames Volumen", f"{body.vol_inter:,.2f}{u3}"),
+                ("Überschuss B (> Tol.)", f"{exc:,.3f}{u3}"),
+                ("Fehlmenge B (> Tol.)", f"{miss:,.3f}{u3}"),
+                ("Rasterweite", f"{body.vox:.4f} {unit}"),
+            ]
+        else:
+            self.lbl_iou.setText("–")
+            self.lbl_basis.setText((body.note if body is not None else "") +
+                                   " Bezug ist dann der Flächenabstand Fläche ↔ Fläche.")
+            brow = [("Körper", "nicht geschlossen")]
+        for k, v in brow:
+            it = QTreeWidgetItem([k, v.replace(",", "X").replace(".", ",").replace("X", ".")])
+            it.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            self.tree_body.addTopLevelItem(it)
         sb, sa = res.stats_b, res.stats_a
         db, da = res.dev_samples_b, res.dev_samples_a
 
@@ -998,6 +1058,8 @@ class MainWindow(QMainWindow):
             return
         tol = self.spin_tol.value()
         tot, ba, ab = res.match(tol)
+        main, basis = res.main_match(tol)
+        body = res.body
         unit = self._unit()
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
@@ -1007,7 +1069,20 @@ class MainWindow(QMainWindow):
             w.writerow(["Einheit", unit])
             w.writerow(["Toleranz ±", self._de(tol, 4)])
             w.writerow([])
-            w.writerow(["Übereinstimmung gesamt %", self._de(tot, 3)])
+            w.writerow(["Körperübereinstimmung %", self._de(main, 3), f"Bezug: {basis}"])
+            if body is not None and body.available:
+                exc, miss = body.excess(tol)
+                w.writerow(["Volumen-Überdeckung (IoU) %", self._de(body.iou, 3)])
+                w.writerow(["Volumen A", self._de(body.vol_a, 4)])
+                w.writerow(["Volumen B", self._de(body.vol_b, 4)])
+                w.writerow(["Gemeinsames Volumen", self._de(body.vol_inter, 4)])
+                w.writerow(["Überschuss B außerhalb Toleranz", self._de(exc, 4)])
+                w.writerow(["Fehlmenge B außerhalb Toleranz", self._de(miss, 4)])
+                w.writerow(["Rasterweite Körper", self._de(body.vox, 5)])
+            elif body is not None:
+                w.writerow(["Hinweis", body.note])
+            w.writerow([])
+            w.writerow(["Oberfläche in Toleranz %", self._de(tot, 3)])
             w.writerow(["B in Toleranz zu A %", self._de(ba, 3)])
             w.writerow(["A abgedeckt durch B %", self._de(ab, 3)])
             w.writerow([])

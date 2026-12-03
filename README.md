@@ -5,7 +5,7 @@ Die Dateien werden automatisch übereinandergelegt, die Abweichungen farbig darg
 prozentuale Übereinstimmung berechnet. In der 3D-Ansicht kann innerhalb einer Datei und zwischen
 beiden Dateien gemessen werden.
 
-**Version:** 1.0.0
+**Version:** 1.1.0
 
 ![Screenshot](docs/screenshot.png)
 
@@ -29,9 +29,19 @@ beiden Dateien gemessen werden.
   - Abweichungsvektoren mit Überhöhung
   - Farbkarte wahlweise auf B oder auf A
   - Histogramm mit Toleranzband und Statistik (Mittelwert, Std.-Abw., RMS, Min/Max, Quantile …)
-- **Prozentuale Übereinstimmung** bei frei wählbarer Toleranz ±:
-  - „B in Toleranz zu A“ und „A abgedeckt durch B“, Gesamtwert = Mittel aus beiden
-  - wird beim Ändern der Toleranz sofort neu berechnet
+- **Körperübereinstimmung in Prozent** (Hauptkennwert):
+  - Beide Dateien werden als **Volumenkörper** aufgebaut (Netz und Punktwolke gleich behandelt,
+    kleine Scanlücken werden geschlossen) und auf einem gemeinsamen Raster verglichen.
+  - Gezählt wird der Anteil des Gesamtvolumens (A ∪ B), der um nicht mehr als die Toleranz ±
+    abweicht. Das Ergebnis hängt damit **nicht davon ab, wo die einzelnen Scanpunkte zufällig
+    liegen** – zwei Scans desselben Teils ergeben ~100 %.
+  - Dazu: Volumen-Überdeckung (IoU), Volumen A/B, Volumendifferenz, Überschuss und Fehlmenge
+    von B außerhalb der Toleranz.
+  - Ist ein Objekt nicht geschlossen (Teil-Scan, offene Fläche), gibt es kein Volumen. Dann wird
+    die Übereinstimmung über den Abstand Fläche ↔ Fläche bestimmt und das wird angezeigt.
+  - Zusätzlich immer: „Oberfläche in Toleranz“, „B in Toleranz zu A“, „A abgedeckt durch B“
+    (flächengewichtet, Abstand zur Oberfläche, nicht zu einzelnen Punkten).
+  - Toleranzänderungen werden sofort neu berechnet.
 - **Messen** (Werkzeugleiste über der Ansicht):
   - Distanz zwischen zwei Punkten – in A, in B oder zwischen A und B (inkl. dX/dY/dZ im Tooltip)
   - Winkel über drei Punkte
